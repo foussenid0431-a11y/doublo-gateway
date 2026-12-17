@@ -1,6 +1,7 @@
 import os
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 import httpx
 import edge_tts
 
@@ -24,40 +25,42 @@ VOICE_MAP = {
     "🇨🇳 Chinois":"zh-CN-XiaoxiaoNeural","🇸🇦 Arabe":"ar-SA-ZariyahNeural",
 }
 
+class TranslateReq(BaseModel):
+    text: str
+    lang: str
+
+class TTSReq(BaseModel):
+    text: str
+    lang: str
+
 @app.get("/")
 def home():
     return {"status":"ok","service":"doublo-gateway"}
 
 @app.post("/translate")
-async def translate(req: Request):
-    data = await req.json()
-    text = data.get("text","")
-    lang = data.get("lang","🇬🇧 Anglais")
-    target = LANG_MAP.get(lang,"EN")
-    if not text or target=="FR":
-        return {"translated":text}
+async def translate(req: TranslateReq):
+    target = LANG_MAP.get(req.lang,"EN")
+    if not req.text or target=="FR":
+        return {"translated":req.text}
     if not DEEPL_KEY:
-        return {"translated":text,"error":"DEEPL_KEY manquante"}
+        return {"translated":req.text,"error":"DEEPL_KEY manquante"}
     async with httpx.AsyncClient() as client:
         r = await client.post(
             "https://api-free.deepl.com/v2/translate",
             headers={"Authorization":f"DeepL-Auth-Key {DEEPL_KEY}"},
-            data={"text":text,"target_lang":target},
+            data={"text":req.text,"target_lang":target},
             timeout=30
         )
         if r.status_code!=200:
-            return {"translated":text,"error":r.text}
+            return {"translated":req.text,"error":r.text}
         return {"translated":r.json()["translations"][0]["text"]}
 
 @app.post("/tts")
-async def tts(req: Request):
-    data = await req.json()
-    text = data.get("text","")
-    lang = data.get("lang","🇬🇧 Anglais")
-    voice = VOICE_MAP.get(lang,"en-US-AriaNeural")
-    if not text:
+async def tts(req: TTSReq):
+    voice = VOICE_MAP.get(req.lang,"en-US-AriaNeural")
+    if not req.text:
         return {"error":"texte vide"}
-    communicate = edge_tts.Communicate(text, voice)
+    communicate = edge_tts.Communicate(req.text, voice)
     audio_bytes = b""
     async for chunk in communicate.stream():
         if chunk["type"]=="audio":
