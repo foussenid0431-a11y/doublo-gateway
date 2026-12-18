@@ -67,3 +67,29 @@ async def tts(req: TTSReq):
             audio_bytes += chunk["data"]
     from fastapi.responses import Response
     return Response(content=audio_bytes, media_type="audio/mpeg")
+import subprocess
+import tempfile
+from fastapi.responses import FileResponse
+
+class DownloadReq(BaseModel):
+    url: str
+
+@app.post("/download")
+async def download(req: DownloadReq):
+    url = req.url
+    if not url.startswith("http"):
+        return {"error": "URL invalide"}
+    tmp = tempfile.mkdtemp()
+    out = f"{tmp}/video.mp4"
+    try:
+        subprocess.run(
+            ["yt-dlp", "-f", "mp4", "-o", out, url],
+            capture_output=True, timeout=120, check=True
+        )
+    except subprocess.TimeoutExpired:
+        return {"error": "Téléchargement trop long"}
+    except subprocess.CalledProcessError as e:
+        return {"error": "Téléchargement impossible", "details": e.stderr.decode()[:300]}
+    if not os.path.exists(out):
+        return {"error": "Fichier introuvable"}
+    return FileResponse(out, media_type="video/mp4", filename="video.mp4")
