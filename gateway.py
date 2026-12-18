@@ -93,3 +93,35 @@ async def download(req: DownloadReq):
     if not os.path.exists(out):
         return {"error": "Fichier introuvable"}
     return FileResponse(out, media_type="video/mp4", filename="video.mp4")
+class TranscribeReq(BaseModel):
+    url: str
+
+@app.post("/transcribe")
+async def transcribe(req: TranscribeReq):
+    url = req.url
+    if not url.startswith("http"):
+        return {"error": "URL invalide"}
+    tmp = tempfile.mkdtemp()
+    audio = f"{tmp}/audio.mp3"
+    video = f"{tmp}/video.mp4"
+    try:
+        subprocess.run(
+            ["yt-dlp", "-f", "mp4", "-o", video, url],
+            capture_output=True, timeout=120, check=True
+        )
+    except Exception as e:
+        return {"error": "Téléchargement impossible", "details": str(e)[:300]}
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", video, "-vn", "-acodec", "mp3", audio],
+            capture_output=True, timeout=120, check=True
+        )
+    except Exception as e:
+        return {"error": "Extraction audio impossible", "details": str(e)[:300]}
+    try:
+        import whisper
+        model = whisper.load_model("tiny")
+        result = model.transcribe(audio, language="fr")
+        return {"text": result.get("text", ""), "segments": result.get("segments", [])}
+    except Exception as e:
+        return {"error": "Transcription impossible", "details": str(e)[:300]}
