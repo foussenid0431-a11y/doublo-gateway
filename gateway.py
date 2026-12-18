@@ -103,3 +103,52 @@ async def download(req: DownloadReq):
     if not os.path.exists(out):
         return {"error": "Fichier introuvable"}
     return FileResponse(out, media_type="video/mp4", filename="video.mp4")
+DEEPGRAM_KEY = os.environ.get("DEEPGRAM_KEY", "")
+
+class TranscribeReq(BaseModel):
+    url: str
+
+@app.post("/transcribe")
+async def transcribe(req: TranscribeReq):
+    url = req.url
+    if not url.startswith("http"):
+        return {"error": "URL invalide"}
+    if not DEEPGRAM_KEY:
+        return {"error": "DEEPGRAM_KEY manquante"}
+    tmp = tempfile.mkdtemp()
+    video = f"{tmp}/video.mp4"
+    audio = f"{tmp}/audio.mp3"
+    try:
+        subprocess.run(
+            ["yt-dlp", "-f", "mp4", "-o", video, url],
+            capture_output=True, timeout=120, check=True
+        )
+    except Exception as e:
+        return {"error": "Téléchargement impossible", "details": str(e)[:300]}
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", video, "-vn", "-acodec", "mp3", audio],
+            capture_output=True, timeout=120, check=True
+        )
+    except Exception as e:
+        return {"error": "Extraction audio impossible", "details": str(e)[:300]}
+    try:
+        with open(audio, "rb") as f:
+            audio_bytes = f.read()
+        async with httpx.AsyncClient() as client:
+            r = await client.post(
+                "https://api.deepgram.com/v1/listen?language=fr&punctuate=true",
+                headers={
+                    "Authorization": f"Token {DEEPGRAM_KEY}",
+                    "Content-Type": "audio/mpeg"
+                },
+                content=audio_bytes,
+                timeout=120
+            )
+            if r.status_code != 200:
+                return {"error": "Deepgram erreur", "details": r.text[:300]}
+            data = r.json()
+            text = data["results"]["channels"][0]["alternatives"][0]["transcript"]
+            return {"text": text}
+    except Exception as e:
+        return {"error": "Transcription impossible", "details": str(e)[:300]}
