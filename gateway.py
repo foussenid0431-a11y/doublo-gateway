@@ -46,7 +46,6 @@ class TTSReq(BaseModel):
 @app.get("/")
 def home():
     return {"status":"ok","service":"doublo-gateway"}
-
 @app.post("/translate")
 async def translate(req: TranslateReq):
     target = LANG_MAP.get(req.lang,"EN")
@@ -152,3 +151,73 @@ async def transcribe(req: TranscribeReq):
             return {"text": text}
     except Exception as e:
         return {"error": "Transcription impossible", "details": str(e)[:300]}
+class GenerateReq(BaseModel):
+    url: str
+    lang: str = "🇬🇧 Anglais"
+
+@app.post("/generate")
+async def generate(req: GenerateReq):
+    url = req.url
+    lang = req.lang
+    if not url.startswith("http"):
+        return {"error": "URL invalide"}
+    tmp = tempfile.mkdtemp()
+    video = f"{tmp}/video.mp4"
+    audio = f"{tmp}/audio.mp3"
+    voice = f"{tmp}/voice.mp3"
+    out = f"{tmp}/output.mp4"
+
+    try:
+        subprocess.run(["yt-dlp","-f","mp4","-o",video,url],
+                       capture_output=True,timeout=120,check=True)
+    except Exception as e:
+        return {"error":"Téléchargement impossible","details":str(e)[:300]}
+
+    try:
+        subprocess.run(["ffmpeg","-y","-i",video,"-vn","-acodec","mp3",audio],
+                       capture_output=True,timeout=120,check=True)
+    except Exception as e:
+        return {"error":"Extraction audio impossible","details":str(e)[:300]}
+
+    with open(audio,"rb") as f:
+        ab = f.read()
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            "https://api.deepgram.com/v1/listen?language=fr&punctuate=true",
+            headers={"Authorization":f"Token {DEEPGRAM_KEY}","Content-Type":"audio/mpeg"},
+            content=ab, timeout=120
+        )
+        if r.status_code != 200:
+            return {"error":"Deepgram","details":r.text[:300]}
+        data = r.json()
+    text = data["results"]["channels"][0]["alternatives"][0]["transcript"]
+    if not text:
+        return {"error":"Aucun texte détecté"}
+
+    target = LANG_MAP.get(lang,"EN")
+    async with httpx.AsyncClient() as client:
+        r = await client.post(
+            "https://api-free.deepl.com/v2/translate",
+            headers={"Authorization":f"DeepL-Auth-Key {DEEPL_KEY}"},
+            data={"text":text,"target_lang":target}, timeout=30
+        )
+        translated = r.json()["translations"][0]["text"] if r.status_code==200 else text
+
+    voice_code = VOICE_MAP.get(lang,"en-US-AriaNeural")
+    comm = edge_tts.Communicate(translated, voice_code)
+    with open(voice,"wb") as f:
+        async for chunk in comm.stream():
+            if chunk["type"]=="audio":
+                f.write(chunk["data"])
+
+    try:
+        subprocess.run([
+            "ffmpeg","-y","-i",video,"-i",voice,
+            "-vf","hflip","-c:v","libx264","-c:a","aac",
+            "-map","0:v:0","-map","1:a:0","-shortest",
+            out
+        ], capture_output=True, timeout=300, check=True)
+    except Exception as e:
+        return {"error":"Montage impossible","details":str(e)[:300]}
+
+    return FileResponse(out, media_type="video/mp4", filename="doublo.mp4")
