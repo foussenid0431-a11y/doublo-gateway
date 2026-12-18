@@ -221,3 +221,28 @@ async def generate(req: GenerateReq):
         return {"error":"Montage impossible","details":str(e)[:300]}
 
     return FileResponse(out, media_type="video/mp4", filename="doublo.mp4")
+import uuid, pathlib
+from fastapi import UploadFile, File
+
+UPLOAD_DIR = pathlib.Path("/tmp/doublo_videos")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+@app.post("/upload")
+async def upload_video(file: UploadFile = File(...)):
+    vid = uuid.uuid4().hex
+    path = UPLOAD_DIR / f"{vid}.mp4"
+    with open(path, "wb") as f:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+    return {"id": vid, "url": f"/video/{vid}"}
+
+@app.get("/video/{vid}")
+def get_video(vid: str):
+    path = UPLOAD_DIR / f"{vid}.mp4"
+    if not path.exists():
+        return {"error": "not found"}
+    from fastapi.responses import FileResponse
+    return FileResponse(path, media_type="video/mp4")
