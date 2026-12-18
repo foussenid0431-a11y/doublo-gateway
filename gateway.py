@@ -1,4 +1,4 @@
-import os
+import os, uuid, pathlib
 import subprocess
 import shutil
 
