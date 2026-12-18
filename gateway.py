@@ -1,4 +1,12 @@
-import os
+import subprocess
+import shutil
+
+if not shutil.which("ffmpeg"):
+    try:
+        subprocess.run(["apt-get", "update"], check=False, timeout=60)
+        subprocess.run(["apt-get", "install", "-y", "ffmpeg"], check=False, timeout=180)
+    except Exception:
+        passimport os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
