@@ -41,7 +41,9 @@ class TranslateReq(BaseModel):
 
 class TTSReq(BaseModel):
     text: str
-    lang: str
+    lang: str = ""
+    voice: str = ""
+    rate: str = "+8%"
 
 @app.get("/")
 def home():
@@ -66,10 +68,12 @@ async def translate(req: TranslateReq):
 
 @app.post("/tts")
 async def tts(req: TTSReq):
-    voice = VOICE_MAP.get(req.lang,"en-US-AriaNeural")
+    import re
+    voice = req.voice if re.fullmatch(r"[a-z]{2}-[A-Z]{2}-[A-Za-z]+Neural", req.voice or "") else VOICE_MAP.get(req.lang,"en-US-AriaNeural")
+    rate = req.rate if re.fullmatch(r"[+-]\d{1,3}%", req.rate or "") else "+8%"
     if not req.text:
         return {"error":"texte vide"}
-    communicate = edge_tts.Communicate(req.text, voice)
+    communicate = edge_tts.Communicate(req.text, voice, rate=rate)
     audio_bytes = b""
     async for chunk in communicate.stream():
         if chunk["type"]=="audio":
